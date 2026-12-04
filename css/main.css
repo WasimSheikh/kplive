@@ -1715,7 +1715,7 @@ h1, h2, h3, .display {
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--text);
-  text-wrap: balance;
+  text-wrap: pretty;
   max-width: 100%;
 }
 .article-body h2 {
