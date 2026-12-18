@@ -1,0 +1,86 @@
+# Notify IndexNow after a successful production GitHub Pages deployment.
+# Pull-request builds do not deploy this site, so they never submit URLs.
+name: Notify IndexNow
+
+on:
+  deployment_status:
+
+permissions:
+  contents: read
+  deployments: read
+
+concurrency:
+  group: indexnow-production
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: >
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment == 'github-pages' &&
+      (github.event.deployment.ref == 'main' || github.event.deployment.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout deployed commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.deployment.sha }}
+          fetch-depth: 0
+
+      - name: Skip if this commit was already submitted
+        id: dedupe
+        uses: actions/cache/restore@v4
+        with:
+          path: .indexnow-submitted
+          key: indexnow-submitted-${{ github.event.deployment.sha }}
+
+      - name: Resolve previous production SHA
+        id: previous
+        if: steps.dedupe.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_SHA: ${{ github.event.deployment.sha }}
+        run: |
+          set -euo pipefail
+          previous="$(
+            gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=github-pages&per_page=100" \
+              --jq --arg current "$CURRENT_SHA" '
+                map(select(.sha != $current))
+                | .[0].sha // empty
+              '
+          )"
+          if [ -z "$previous" ]; then
+            previous="$(git rev-parse "${CURRENT_SHA}^")"
+          fi
+          echo "sha=$previous" >> "$GITHUB_OUTPUT"
+          echo "Previous production SHA: $previous"
+
+      - name: Submit changed canonical URLs
+        if: steps.dedupe.outputs.cache-hit != 'true'
+        env:
+          INDEXNOW_KEY: "79bb44403bbf41248fb4486368d653dc"
+        run: |
+          set -euo pipefail
+          python3 scripts/indexnow_submit.py \
+            --base "${{ steps.previous.outputs.sha }}" \
+            --head "${{ github.event.deployment.sha }}" \
+            --wait-for-live
+        # A failed IndexNow ping does not roll back GitHub Pages. The site
+        # deploy workflow is independent; this job only reports submission.
+
+      - name: Remember successful submission
+        if: steps.dedupe.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .indexnow-submitted
+          printf '%s\n' "${{ github.event.deployment.sha }}" > .indexnow-submitted/sha
+
+      - name: Cache submitted SHA
+        if: steps.dedupe.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .indexnow-submitted
+          key: indexnow-submitted-${{ github.event.deployment.sha }}
+
+      - name: Already submitted
+        if: steps.dedupe.outputs.cache-hit == 'true'
+        run: echo "IndexNow already submitted for ${{ github.event.deployment.sha }}"
