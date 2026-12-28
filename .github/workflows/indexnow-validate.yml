@@ -1,0 +1,48 @@
+# Validate IndexNow URL collection on pull requests. This workflow never
+# submits URLs and never deploys the site.
+name: Validate IndexNow
+
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+    paths:
+      - "scripts/indexnow_submit.py"
+      - "scripts/test_indexnow_submit.py"
+      - ".github/workflows/indexnow.yml"
+      - ".github/workflows/indexnow-validate.yml"
+      - "79bb44403bbf41248fb4486368d653dc.txt"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check key file bytes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          key = "79bb44403bbf41248fb4486368d653dc"
+          path = Path(f"{key}.txt")
+          data = path.read_bytes()
+          assert data == key.encode("utf-8"), data
+          print(f"{path} is {len(data)} bytes and matches the key")
+          PY
+
+      - name: Run URL collection tests
+        run: python3 scripts/test_indexnow_submit.py
+
+      - name: Dry-run URL diff against the pull request base
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/indexnow_submit.py \
+            --base "${{ github.event.pull_request.base.sha }}" \
+            --head "${{ github.event.pull_request.head.sha }}" \
+            --dry-run
